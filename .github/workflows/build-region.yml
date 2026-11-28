@@ -68,7 +68,7 @@ jobs:
           elif bash check_geofabrik.sh --quick; then
             echo "reached=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Handing over to the next attempt, on a new runner."
+            echo "Handing over to the next attempt, on a new runner. (Most likely this runner's address range is blocked; if every attempt fails, Geofabrik itself may be down, and the last attempt's diagnostics will show which.)"
             echo "reached=false" >> "$GITHUB_OUTPUT"
           fi
 

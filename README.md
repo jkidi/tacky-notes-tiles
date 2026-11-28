@@ -52,7 +52,7 @@ free straight off this repo's Pages site.
   because a region's last attempt still couldn't reach Geofabrik, reruns its
   failed jobs (and the deploy after them) up to two more times. It doesn't
   rerun a failure later in the build (likely a real bug), a build that was
-  only cancelled (by hand, or by jobs hitting their time limit), or a build
+  cancelled by hand, a region whose attempt hit its time limit, or a build
   that a newer one has replaced.
 
 ## Coverage

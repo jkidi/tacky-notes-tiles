@@ -30,6 +30,7 @@ on:
       - "check_geofabrik.sh"
       - "list_extracts.py"
       - "merge_tiles.py"
+      - "regions.txt"
       - "requirements.txt"
   workflow_dispatch: {}
 

@@ -11,10 +11,15 @@ name: Rerun failed tile builds
 # - A failure anywhere past the network steps (building tiles, merging, the
 #   size check): that's most likely a real bug and would just fail again,
 #   hours later.
-# - A run whose jobs were only cancelled, by hand or by hitting their
-#   timeout: it ends as "cancelled", not "failure" (as on 2026-11-02 and
-#   11-09). If a run has both a network failure and a timed-out job, the
-#   rerun repeats the timed-out job too; the attempt limit bounds that.
+# - A run cancelled by hand: it ends as "cancelled", not "failure".
+# - A region attempt that hit its time limit: repeating up to 350 minutes of
+#   slow downloads is unlikely to go differently. The attempt itself ends as
+#   "cancelled", but merge-and-deploy still runs and fails its "Check that
+#   every region in regions.txt was built" step, so the run ends as
+#   "failure", in a step that isn't in the retryable list below. If a run
+#   has both a network failure and a timed-out attempt, the deploy is
+#   skipped instead, and the rerun repeats the timed-out attempt too; the
+#   attempt limit bounds that.
 # - A run that has a newer build: a rerun replays the old commit and could
 #   deploy over the newer build's tiles, and it would take the one pending
 #   slot in build-tiles.yml's concurrency group, cancelling a queued build.
