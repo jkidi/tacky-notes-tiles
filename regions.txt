@@ -1,12 +1,13 @@
 # The five Geofabrik top-level regions this pipeline builds tiles for
 # (see README.md "Coverage"). No Asia, Africa, Russia, or Antarctica.
 #
-# Each is a matrix entry in .github/workflows/build-tiles.yml: that job runs
-# `python list_extracts.py <region>` to expand it into the actual leaf
+# Each has its own chain of attempt jobs (<region>-1 to <region>-5) in
+# .github/workflows/build-tiles.yml, each running build-region.yml, which
+# runs `python list_extracts.py <region>` to expand it into the actual leaf
 # extracts to download and process (a big country's own children instead of
-# its single whole-country extract -- see list_extracts.py). This file is a
-# human-readable record of those regions, kept in sync by hand with the
-# workflow's matrix -- the workflow itself reads its matrix, not this file.
+# its single whole-country extract -- see list_extracts.py). Those jobs are
+# kept in sync with this file by hand (test_workflows.py checks they agree);
+# the deploy job reads this file to check that every region was built.
 europe
 north-america
 central-america

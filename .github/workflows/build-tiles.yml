@@ -5,13 +5,14 @@ name: Build and deploy POI tiles
 # README.md for the full pipeline description, how to run it locally, and
 # how to enable Pages.
 #
-# Shape: one matrix job per region in regions.txt (each expands to that
-# region's leaf extracts with list_extracts.py, downloads and pre-filters
-# them with osmium-tool, then builds that region's own tile set and uploads
-# it as a workflow artifact) -- then one merge job that downloads every
-# region's artifact, merges them (deduplicating a border POI that landed in
-# more than one region -- see merge_tiles.py), size-checks the result, and
-# deploys it to Pages.
+# Shape: for each region in regions.txt, a chain of up to five attempts at
+# build-region.yml (which expands the region to its leaf extracts with
+# list_extracts.py, downloads and pre-filters them with osmium-tool, then
+# builds that region's own tile set and uploads it as a workflow artifact),
+# each on a new runner until one can reach Geofabrik -- then one merge job
+# that downloads every region's artifact, merges them (deduplicating a
+# border POI that landed in more than one region -- see merge_tiles.py),
+# size-checks the result, and deploys it to Pages.
 
 on:
   schedule:
@@ -24,10 +25,12 @@ on:
     branches: [master]
     paths:
       - ".github/workflows/build-tiles.yml"
+      - ".github/workflows/build-region.yml"
       - "build_poi_tiles.py"
       - "check_geofabrik.sh"
       - "list_extracts.py"
       - "merge_tiles.py"
+      - "regions.txt"
       - "requirements.txt"
   workflow_dispatch: {}
 
@@ -37,86 +40,242 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-region:
-    strategy:
-      fail-fast: false
-      matrix:
-        region: [europe, north-america, central-america, south-america, australia-oceania]
-    runs-on: ubuntu-latest
-    # Europe (the largest region, since France/Germany/Poland/UK/Italy/Spain
-    # are all split into their own states/voivodeships by list_extracts.py,
-    # but Russia/most-of-Asia/Africa are out of scope entirely) is the long
-    # pole. It took ~3h on 2026-10-26, but through November Geofabrik's
-    # downloads slowed down and Europe and North America kept hitting the
-    # old 240-minute limit, so no tiles were deployed. 350 minutes is as
-    # close as it's safe to go to GitHub-hosted runners' 360-minute hard cap.
-    timeout-minutes: 350
-    steps:
-      - uses: actions/checkout@v4
+  # Each region gets a chain of up to five attempts, each a fresh job and so
+  # a fresh runner (see build-region.yml for why). Attempt k+1 runs only
+  # if attempt k's runner couldn't reach Geofabrik (reached == 'false');
+  # a real failure stops the chain. The last attempt fails instead of
+  # handing over. Actions has no loops, and a job that needs a matrix job
+  # waits for every matrix entry, so the chains are written out by hand.
+  # Adding a region means adding its five jobs here, to merge-and-deploy's
+  # needs, and to regions.txt (test_workflows.py checks all three agree).
 
-      # Since 2026-11-16 some jobs land on GitHub's AWS-hosted runners, and
-      # every one of those so far had all of Geofabrik's IPv4 addresses
-      # refuse the connection, where every Azure-hosted runner connected
-      # fine. Waiting doesn't help, so the check gives up within about two
-      # minutes at worst instead of retrying for 11. Then check_geofabrik.sh
-      # spends a minute or so on diagnostics to tell who is refusing (see
-      # that script); about 12 if every probe hangs, which the step's
-      # timeout caps. rerun-failed.yml then reruns the job, usually on
-      # another runner (it matches this step's name, so keep the two in
-      # sync).
-      - name: Check that Geofabrik is reachable from this runner
-        timeout-minutes: 15
-        run: bash check_geofabrik.sh
+  europe-1:
+    name: europe (try 1)
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: europe
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+  europe-2:
+    name: europe (try 2)
+    needs: europe-1
+    if: needs.europe-1.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: europe
 
-      - name: Install dependencies
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y osmium-tool
-          pip install -r requirements.txt
+  europe-3:
+    name: europe (try 3)
+    needs: europe-2
+    if: needs.europe-2.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: europe
 
-      - name: List this region's extracts
-        run: python list_extracts.py "${{ matrix.region }}" > extracts.txt
+  europe-4:
+    name: europe (try 4)
+    needs: europe-3
+    if: needs.europe-3.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: europe
 
-      - name: Download, pre-filter, and build this region's tiles
-        run: |
-          set -euo pipefail
-          mkdir -p raw filtered
-          while read -r extract; do
-            [ -z "$extract" ] && continue
-            echo "=== $extract ==="
-            slug="${extract//\//-}"
+  europe-5:
+    name: europe (try 5)
+    needs: europe-4
+    if: needs.europe-4.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: europe
+      last_attempt: true
 
-            echo "Downloading ..."
-            curl -sSL --fail --retry 5 --retry-delay 10 --retry-all-errors -o "raw/$slug.osm.pbf" \
-              "https://download.geofabrik.de/${extract}-latest.osm.pbf"
+  north-america-1:
+    name: north-america (try 1)
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
 
-            echo "Pre-filtering (nwr/shop nwr/amenity nwr/leisure=fitness_centre) ..."
-            osmium tags-filter --overwrite -o "filtered/$slug.osm.pbf" \
-              "raw/$slug.osm.pbf" nwr/shop nwr/amenity nwr/leisure=fitness_centre
+  north-america-2:
+    name: north-america (try 2)
+    needs: north-america-1
+    if: needs.north-america-1.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
 
-            # Freed immediately -- the raw extract is much larger than its
-            # filtered output, and several extracts' raw files coexisting
-            # would otherwise risk the runner's disk.
-            rm "raw/$slug.osm.pbf"
-          done < extracts.txt
+  north-america-3:
+    name: north-america (try 3)
+    needs: north-america-2
+    if: needs.north-america-2.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
 
-          python build_poi_tiles.py filtered/*.osm.pbf \
-            --out "tiles-${{ matrix.region }}" \
-            --index "sparse_file_array,$RUNNER_TEMP/poi-tiles-node-index"
+  north-america-4:
+    name: north-america (try 4)
+    needs: north-america-3
+    if: needs.north-america-3.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tiles-${{ matrix.region }}
-          path: tiles-${{ matrix.region }}/
-          retention-days: 14
+  north-america-5:
+    name: north-america (try 5)
+    needs: north-america-4
+    if: needs.north-america-4.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      last_attempt: true
+
+  central-america-1:
+    name: central-america (try 1)
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: central-america
+
+  central-america-2:
+    name: central-america (try 2)
+    needs: central-america-1
+    if: needs.central-america-1.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: central-america
+
+  central-america-3:
+    name: central-america (try 3)
+    needs: central-america-2
+    if: needs.central-america-2.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: central-america
+
+  central-america-4:
+    name: central-america (try 4)
+    needs: central-america-3
+    if: needs.central-america-3.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: central-america
+
+  central-america-5:
+    name: central-america (try 5)
+    needs: central-america-4
+    if: needs.central-america-4.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: central-america
+      last_attempt: true
+
+  south-america-1:
+    name: south-america (try 1)
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: south-america
+
+  south-america-2:
+    name: south-america (try 2)
+    needs: south-america-1
+    if: needs.south-america-1.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: south-america
+
+  south-america-3:
+    name: south-america (try 3)
+    needs: south-america-2
+    if: needs.south-america-2.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: south-america
+
+  south-america-4:
+    name: south-america (try 4)
+    needs: south-america-3
+    if: needs.south-america-3.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: south-america
+
+  south-america-5:
+    name: south-america (try 5)
+    needs: south-america-4
+    if: needs.south-america-4.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: south-america
+      last_attempt: true
+
+  australia-oceania-1:
+    name: australia-oceania (try 1)
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: australia-oceania
+
+  australia-oceania-2:
+    name: australia-oceania (try 2)
+    needs: australia-oceania-1
+    if: needs.australia-oceania-1.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: australia-oceania
+
+  australia-oceania-3:
+    name: australia-oceania (try 3)
+    needs: australia-oceania-2
+    if: needs.australia-oceania-2.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: australia-oceania
+
+  australia-oceania-4:
+    name: australia-oceania (try 4)
+    needs: australia-oceania-3
+    if: needs.australia-oceania-3.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: australia-oceania
+
+  australia-oceania-5:
+    name: australia-oceania (try 5)
+    needs: australia-oceania-4
+    if: needs.australia-oceania-4.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: australia-oceania
+      last_attempt: true
 
   merge-and-deploy:
-    needs: build-region
+    needs:
+      - europe-1
+      - europe-2
+      - europe-3
+      - europe-4
+      - europe-5
+      - north-america-1
+      - north-america-2
+      - north-america-3
+      - north-america-4
+      - north-america-5
+      - central-america-1
+      - central-america-2
+      - central-america-3
+      - central-america-4
+      - central-america-5
+      - south-america-1
+      - south-america-2
+      - south-america-3
+      - south-america-4
+      - south-america-5
+      - australia-oceania-1
+      - australia-oceania-2
+      - australia-oceania-3
+      - australia-oceania-4
+      - australia-oceania-5
+    # Most attempts are skipped (only the first runner that reaches
+    # Geofabrik builds), so the default "every need succeeded" condition
+    # would never hold. Run unless something failed or the build was
+    # cancelled, and let the next step check that every region was built.
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -138,6 +297,20 @@ jobs:
         with:
           pattern: tiles-*
           path: region-tiles
+
+      # A region with no artifact here (say its attempt was cancelled at the
+      # time limit) would otherwise be silently missing from the deploy.
+      - name: Check that every region in regions.txt was built
+        run: |
+          set -euo pipefail
+          missing=0
+          for region in $(grep -vE '^\s*(#|$)' regions.txt); do
+            if [ ! -d "region-tiles/tiles-$region" ]; then
+              echo "::error::No tiles were built for $region."
+              missing=1
+            fi
+          done
+          exit "$missing"
 
       - name: Merge regions (dedupe border POIs by osmId) and check size
         run: python merge_tiles.py region-tiles/tiles-*/ --out merged-tiles --max-bytes 900000000

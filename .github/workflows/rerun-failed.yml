@@ -1,20 +1,25 @@
 name: Rerun failed tile builds
 
-# When "Build and deploy POI tiles" fails because a region job couldn't reach
-# Geofabrik, rerun its failed jobs (which also reruns merge-and-deploy after
-# them), up to two more times. Since 2026-11-16 that's been one region job
-# landing on a runner that couldn't connect to Geofabrik at all (see the
-# reachability check in build-tiles.yml); a rerun gets a new runner, and on
-# 2026-11-27 rerunning by hand fixed exactly that.
+# When "Build and deploy POI tiles" fails because a region's last attempt
+# still couldn't reach Geofabrik, rerun its failed jobs (which also reruns
+# merge-and-deploy after them), up to two more times. Each region already
+# gets five attempts on different runners within the build (see
+# build-region.yml for why), so this is the backstop for a region that drew
+# five blocked runners in a row; a rerun gets a new runner again.
 #
 # Not rerun:
 # - A failure anywhere past the network steps (building tiles, merging, the
 #   size check): that's most likely a real bug and would just fail again,
 #   hours later.
-# - A run whose jobs were only cancelled, by hand or by hitting their
-#   timeout: it ends as "cancelled", not "failure" (as on 2026-11-02 and
-#   11-09). If a run has both a network failure and a timed-out job, the
-#   rerun repeats the timed-out job too; the attempt limit bounds that.
+# - A run cancelled by hand: it ends as "cancelled", not "failure".
+# - A region attempt that hit its time limit: repeating up to 350 minutes of
+#   slow downloads is unlikely to go differently. The attempt itself ends as
+#   "cancelled", but merge-and-deploy still runs and fails its "Check that
+#   every region in regions.txt was built" step, so the run ends as
+#   "failure", in a step that isn't in the retryable list below. If a run
+#   has both a network failure and a timed-out attempt, the deploy is
+#   skipped instead, and the rerun repeats the timed-out attempt too; the
+#   attempt limit bounds that.
 # - A run that has a newer build: a rerun replays the old commit and could
 #   deploy over the newer build's tiles, and it would take the one pending
 #   slot in build-tiles.yml's concurrency group, cancelling a queued build.

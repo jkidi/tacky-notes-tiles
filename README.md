@@ -38,18 +38,22 @@ free straight off this repo's Pages site.
   down to one copy.
 - **`.github/workflows/build-tiles.yml`** -- the pipeline above, run weekly
   (and on manual dispatch, or a push that changes the pipeline's code or
-  this workflow): one matrix job per region (download -> pre-filter
-  with `osmium tags-filter` -> `build_poi_tiles.py` -> upload as an artifact),
-  then one job that downloads every region's artifact, merges them, checks
-  the total size, and deploys to GitHub Pages. Each region job first runs
-  `check_geofabrik.sh`, which fails fast if the runner can't reach Geofabrik
-  at all and prints network diagnostics saying who refused the connection.
+  workflows): for each region, up to five attempts at
+  **`.github/workflows/build-region.yml`** (download -> pre-filter with
+  `osmium tags-filter` -> `build_poi_tiles.py` -> upload as an artifact),
+  then one job that downloads every region's artifact, checks none is
+  missing, merges them, checks the total size, and deploys to GitHub Pages.
+  Each attempt first runs `check_geofabrik.sh`. Geofabrik blocks some of
+  GitHub's shared runner address ranges (whole /24s it saw abuse from), so
+  if the runner can't reach it, the attempt hands over to the next one on a
+  new runner within about 20 seconds. The last attempt fails instead, with
+  network diagnostics saying who refused the connection.
 - **`.github/workflows/rerun-failed.yml`** -- when a build on `master` fails
-  because a region job couldn't reach Geofabrik, reruns its failed jobs (and
-  the deploy after them) up to two more times, since a rerun usually lands
-  on a runner that can. It doesn't rerun a failure later in the build
-  (likely a real bug), a build that was only cancelled (by hand, or by jobs
-  hitting their time limit), or a build that a newer one has replaced.
+  because a region's last attempt still couldn't reach Geofabrik, reruns its
+  failed jobs (and the deploy after them) up to two more times. It doesn't
+  rerun a failure later in the build (likely a real bug), a build that was
+  cancelled by hand, a region whose attempt hit its time limit, or a build
+  that a newer one has replaced.
 
 ## Coverage
 
@@ -134,8 +138,12 @@ Exits non-zero (after still writing the merged output) if the result is over
 Pure logic tests, no `.osm.pbf` parsing and no real network calls:
 
 ```
-python -m unittest test_build_poi_tiles.py test_merge_tiles.py test_list_extracts.py
+python -m unittest test_build_poi_tiles.py test_merge_tiles.py test_list_extracts.py test_workflows.py
 ```
+
+`test_workflows.py` checks that the workflows' hand-written attempt chains
+match `regions.txt`. It needs PyYAML (`pip install pyyaml`, not a pipeline
+dependency) and skips itself without it.
 
 ## Measurements
 
@@ -215,13 +223,14 @@ actually hitting that ceiling.
 
 #### If the size check fails
 
-Drop a region from **both** `build-tiles.yml`'s matrix
-(`jobs.build-region.strategy.matrix.region`) and `regions.txt`, rather than
-raising `--max-bytes` past what Pages can reasonably serve. The workflow's
-matrix is what CI actually iterates over; `regions.txt` on its own is a
-human-readable list of the same regions (read by this README and by code
-comments, not by the workflow), so removing a region from `regions.txt`
-alone would not stop that region's job from running. Lowering
+Drop a region from **both** `build-tiles.yml` (its five `<region>-1` to
+`<region>-5` attempt jobs, and the same names in `merge-and-deploy`'s
+`needs`) and `regions.txt`, rather than raising `--max-bytes` past what
+Pages can reasonably serve. The attempt jobs are what CI actually runs;
+`regions.txt` is only read by the deploy job's "was every region built"
+check, so removing a region from `regions.txt` alone would not stop that
+region's jobs from running (`python -m unittest test_workflows` catches the
+two disagreeing). Lowering
 `list_extracts.py`'s `--size-threshold-bytes` doesn't help here either -- it
 only changes how finely an already-included country gets split into smaller
 extracts, not how much total data the pipeline processes.
@@ -258,8 +267,11 @@ served from differs.
 
 ## Adding a region
 
-Append a Geofabrik top-level region id (e.g. `asia`) to `regions.txt` and add
-it to `build-tiles.yml`'s matrix. `list_extracts.py` figures out that
+Append a Geofabrik top-level region id (e.g. `asia`) to `regions.txt`, and
+add its five attempt jobs (copy another region's `<region>-1` to
+`<region>-5`) to `build-tiles.yml` along with those names in
+`merge-and-deploy`'s `needs`; `python -m unittest test_workflows` checks
+they all agree. `list_extracts.py` figures out that
 region's actual leaf extracts (and any size-based country splitting) on its
 own at build time -- nothing else needs to change by hand.
 

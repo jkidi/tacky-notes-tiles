@@ -1,0 +1,125 @@
+name: Build one region's tiles
+
+# One attempt at building one region's tile set: check that this runner can
+# reach Geofabrik, list the region's extracts, download and pre-filter them,
+# build the tiles, and upload them as the artifact tiles-<region>.
+# build-tiles.yml calls this up to five times per region, each time on a new
+# runner, until one attempt gets a runner that can reach Geofabrik.
+#
+# Why: Geofabrik blocks whole /24 networks that send it abusive volumes of
+# requests, and some of GitHub's shared runner ranges are blocked (on
+# 2026-11-28, 14 of 40 test jobs were in 3.42.157.0/24 or 3.41.210.0/24 and
+# were refused, on any Ubuntu image). A job can't change its runner, and
+# waiting on the same runner never helps, so the only way past a blocked
+# runner is a new job. On every attempt but the last, an unreachable
+# Geofabrik isn't a failure: the job skips the rest, succeeds, and reports
+# reached=false so build-tiles.yml starts the next attempt straight away.
+# The last attempt fails for real, with full network diagnostics, and
+# rerun-failed.yml takes it from there.
+
+on:
+  workflow_call:
+    inputs:
+      region:
+        description: A top-level Geofabrik region id from regions.txt, e.g. europe.
+        required: true
+        type: string
+      last_attempt:
+        description: Fail (with diagnostics) instead of handing over to another attempt if Geofabrik is unreachable.
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      reached:
+        description: '"true" if this runner reached Geofabrik (and so built the region, or failed trying), "false" if it handed over to another attempt.'
+        value: ${{ jobs.build.outputs.reached }}
+
+jobs:
+  build:
+    name: Build ${{ inputs.region }}
+    runs-on: ubuntu-latest
+    # Europe (the largest region, since France/Germany/Poland/UK/Italy/Spain
+    # are all split into their own states/voivodeships by list_extracts.py,
+    # but Russia/most-of-Asia/Africa are out of scope entirely) is the long
+    # pole. It took ~3h on 2026-10-26, but through November Geofabrik's
+    # downloads slowed down and Europe and North America kept hitting the
+    # old 240-minute limit, so no tiles were deployed. 350 minutes is as
+    # close as it's safe to go to GitHub-hosted runners' 360-minute hard cap.
+    timeout-minutes: 350
+    outputs:
+      reached: ${{ steps.check.outputs.reached }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Normally a few seconds. On a blocked runner the quick check gives up
+      # in about 20 s (refusals are instant); the last attempt's full check
+      # then spends a minute or so on diagnostics, about 12 if every probe
+      # hangs, which the step's timeout caps. rerun-failed.yml matches this
+      # step's name, so keep the two in sync.
+      - name: Check that Geofabrik is reachable from this runner
+        id: check
+        timeout-minutes: 15
+        env:
+          LAST_ATTEMPT: ${{ inputs.last_attempt }}
+        run: |
+          if [ "$LAST_ATTEMPT" = true ]; then
+            bash check_geofabrik.sh
+            echo "reached=true" >> "$GITHUB_OUTPUT"
+          elif bash check_geofabrik.sh --quick; then
+            echo "reached=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Handing over to the next attempt, on a new runner. (Most likely this runner's address range is blocked; if every attempt fails, Geofabrik itself may be down, and the last attempt's diagnostics will show which.)"
+            echo "reached=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.check.outputs.reached == 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        if: steps.check.outputs.reached == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y osmium-tool
+          pip install -r requirements.txt
+
+      - name: List this region's extracts
+        if: steps.check.outputs.reached == 'true'
+        run: python list_extracts.py "${{ inputs.region }}" > extracts.txt
+
+      - name: Download, pre-filter, and build this region's tiles
+        if: steps.check.outputs.reached == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p raw filtered
+          while read -r extract; do
+            [ -z "$extract" ] && continue
+            echo "=== $extract ==="
+            slug="${extract//\//-}"
+
+            echo "Downloading ..."
+            curl -sSL --fail --retry 5 --retry-delay 10 --retry-all-errors -o "raw/$slug.osm.pbf" \
+              "https://download.geofabrik.de/${extract}-latest.osm.pbf"
+
+            echo "Pre-filtering (nwr/shop nwr/amenity nwr/leisure=fitness_centre) ..."
+            osmium tags-filter --overwrite -o "filtered/$slug.osm.pbf" \
+              "raw/$slug.osm.pbf" nwr/shop nwr/amenity nwr/leisure=fitness_centre
+
+            # Freed immediately -- the raw extract is much larger than its
+            # filtered output, and several extracts' raw files coexisting
+            # would otherwise risk the runner's disk.
+            rm "raw/$slug.osm.pbf"
+          done < extracts.txt
+
+          python build_poi_tiles.py filtered/*.osm.pbf \
+            --out "tiles-${{ inputs.region }}" \
+            --index "sparse_file_array,$RUNNER_TEMP/poi-tiles-node-index"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.reached == 'true'
+        with:
+          name: tiles-${{ inputs.region }}
+          path: tiles-${{ inputs.region }}/
+          retention-days: 14
