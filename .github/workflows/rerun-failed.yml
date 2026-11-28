@@ -1,11 +1,11 @@
 name: Rerun failed tile builds
 
-# When "Build and deploy POI tiles" fails because a region job couldn't reach
-# Geofabrik, rerun its failed jobs (which also reruns merge-and-deploy after
-# them), up to two more times. Since 2026-11-16 that's been one region job
-# landing on a runner that couldn't connect to Geofabrik at all (see the
-# reachability check in build-tiles.yml); a rerun gets a new runner, and on
-# 2026-11-27 rerunning by hand fixed exactly that.
+# When "Build and deploy POI tiles" fails because a region's last attempt
+# still couldn't reach Geofabrik, rerun its failed jobs (which also reruns
+# merge-and-deploy after them), up to two more times. Each region already
+# gets five attempts on different runners within the build (see
+# build-region.yml for why), so this is the backstop for a region that drew
+# five blocked runners in a row; a rerun gets a new runner again.
 #
 # Not rerun:
 # - A failure anywhere past the network steps (building tiles, merging, the

@@ -1,20 +1,31 @@
 #!/usr/bin/env bash
 # Checks that this machine can reach download.geofabrik.de, and if it can't,
 # prints what's needed to tell who is refusing the connection. Exits 0 if it
-# can, 1 if it can't. The workflow runs it first in every region job.
+# can, 1 if it can't. Every region job runs it first (see build-region.yml).
 #
-# Background: since 2026-11-16 some jobs land on GitHub's AWS-hosted runners,
-# and on every one so far all of Geofabrik's IPv4 addresses answered
-# "Connection refused" about one round trip (~110 ms from us-east-1) after
-# the attempt, while Azure-hosted runners connected fine. (Their IPv6
-# addresses fail with "Network is unreachable" since the runners have no
-# IPv6; that's expected and not the problem.) The diagnostics below are
-# meant to show whether the refusal comes from Geofabrik's server, from
-# Hetzner's network in front of it, or from somewhere on the AWS/GitHub side.
+# Background: Geofabrik blocks whole /24 networks that send it abusive
+# volumes of requests. On 2026-11-28, 15 of 40 test jobs landed on GitHub's
+# AWS-hosted runners, and the 14 of those in 3.42.157.0/24 (us-west-2) or
+# 3.41.210.0/24 (us-east-1) had every Geofabrik address refuse the
+# connection, on any Ubuntu image; the one AWS runner from another range and
+# every Azure-hosted runner connected fine. (IPv6 always fails with "Network
+# is unreachable" since the runners have no IPv6; that's expected and not
+# the problem.) The diagnostics below show whether the refusal comes from
+# Geofabrik's server, from Hetzner's network in front of it, or from
+# somewhere on the AWS/GitHub side.
 #
-# Usage: ./check_geofabrik.sh [url]
+# Usage: ./check_geofabrik.sh [--quick] [url]
+#   --quick: on failure only print this runner's public IP and exit 1,
+#            skipping the minute or so of diagnostics. For attempts that
+#            will simply be retried on another runner.
 
 set -uo pipefail
+
+quick=false
+if [ "${1:-}" = --quick ]; then
+  quick=true
+  shift
+fi
 
 url=${1:-https://download.geofabrik.de/index-v1-nogeom.json}
 host=$(printf '%s\n' "$url" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')
@@ -22,6 +33,12 @@ host=$(printf '%s\n' "$url" | sed -E 's#^[a-z]+://([^/:]+).*#\1#')
 if curl -sS --fail -o /dev/null -I --connect-timeout 10 --max-time 30 \
     --retry 3 --retry-delay 5 --retry-all-errors "$url"; then
   exit 0
+fi
+
+if $quick; then
+  ip=$(curl -sS --max-time 10 https://checkip.amazonaws.com 2>/dev/null || echo unknown)
+  echo "::warning::This runner ($ip) can't reach $host."
+  exit 1
 fi
 
 echo "::error::This runner can't reach $host; see the diagnostics below."
