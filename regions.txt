@@ -1,15 +1,23 @@
 # The five Geofabrik top-level regions this pipeline builds tiles for
 # (see README.md "Coverage"). No Asia, Africa, Russia, or Antarctica.
 #
-# Each has its own chain of attempt jobs (<region>-1 to <region>-5) in
-# .github/workflows/build-tiles.yml, each running build-region.yml, which
-# runs `python list_extracts.py <region>` to expand it into the actual leaf
-# extracts to download and process (a big country's own children instead of
-# its single whole-country extract -- see list_extracts.py). Those jobs are
-# kept in sync with this file by hand (test_workflows.py checks they agree);
-# the deploy job reads this file to check that every region was built.
-europe
-north-america
+# Each line is a region id, optionally followed by how many parts to build
+# it in (default 1). A region in N parts is split by list_extracts.py
+# --parts N into N shares of its extracts, each built on its own runner, so
+# that no one job runs into GitHub's time limit (Europe and North America
+# did on 2026-11-30 and 2026-12-07).
+#
+# Each region, or each part of one, has its own chain of attempt jobs in
+# .github/workflows/build-tiles.yml (<region>-1 to <region>-5, or
+# <region>-part<K>-1 to <region>-part<K>-5), each running build-region.yml,
+# which runs `python list_extracts.py <region>` to expand it into the actual
+# leaf extracts to download and process (a big country's own children instead
+# of its single whole-country extract -- see list_extracts.py). Those jobs
+# are kept in sync with this file by hand (test_workflows.py checks they
+# agree); the deploy job reads this file to check that every region, and
+# every part of one, was built.
+europe 3
+north-america 3
 central-america
 south-america
 australia-oceania

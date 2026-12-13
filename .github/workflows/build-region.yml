@@ -1,8 +1,12 @@
 name: Build one region's tiles
 
-# One attempt at building one region's tile set: check that this runner can
-# reach Geofabrik, list the region's extracts, download and pre-filter them,
-# build the tiles, and upload them as the artifact tiles-<region>.
+# One attempt at building one region's tile set, or one part of it: check
+# that this runner can reach Geofabrik, list the region's extracts (this
+# part's share of them, when the region is split), download and pre-filter
+# them, build the tiles, and upload them as the artifact
+# tiles-<region>-<part>-of-<parts>, along with the region's full extract list
+# as extracts-<region>-<part>-of-<parts> (the deploy job checks every part of
+# a region worked from the same list).
 # build-tiles.yml calls this up to five times per region, each time on a new
 # runner, until one attempt gets a runner that can reach Geofabrik.
 #
@@ -29,6 +33,16 @@ on:
         required: false
         type: boolean
         default: false
+      part:
+        description: Which part of the region to build, from 1 to parts.
+        required: false
+        type: number
+        default: 1
+      parts:
+        description: How many parts the region is split into, each built by its own job (see list_extracts.py "Splitting a region into parts").
+        required: false
+        type: number
+        default: 1
     outputs:
       reached:
         description: '"true" if this runner reached Geofabrik (and so built the region, or failed trying), "false" if it handed over to another attempt.'
@@ -36,7 +50,7 @@ on:
 
 jobs:
   build:
-    name: Build ${{ inputs.region }}
+    name: Build ${{ inputs.region }} ${{ inputs.part }}/${{ inputs.parts }}
     runs-on: ubuntu-latest
     # Europe (the largest region, since France/Germany/Poland/UK/Italy/Spain
     # are all split into their own states/voivodeships by list_extracts.py,
@@ -45,6 +59,10 @@ jobs:
     # downloads slowed down and Europe and North America kept hitting the
     # old 240-minute limit, so no tiles were deployed. 350 minutes is as
     # close as it's safe to go to GitHub-hosted runners' 360-minute hard cap.
+    # Even that wasn't enough: on 2026-11-30 Europe, and on 2026-12-07 Europe
+    # and North America, ran out of time again, while the same builds took
+    # about 1.5 hours on 2026-11-27/28. So those two regions are now built in
+    # three parts each (regions.txt), each part on its own runner.
     timeout-minutes: 350
     outputs:
       reached: ${{ steps.check.outputs.reached }}
@@ -85,9 +103,22 @@ jobs:
           sudo apt-get install -y osmium-tool
           pip install -r requirements.txt
 
+      # rerun-failed.yml matches this step's name too. With more than one
+      # part, a size lookup that keeps failing fails this step (every part
+      # must choose the same extracts), so a rerun retries it.
       - name: List this region's extracts
         if: steps.check.outputs.reached == 'true'
-        run: python list_extracts.py "${{ inputs.region }}" > extracts.txt
+        env:
+          REGION: ${{ inputs.region }}
+          PART: ${{ inputs.part }}
+          PARTS: ${{ inputs.parts }}
+        run: |
+          set -euo pipefail
+          mkdir -p extract-list
+          python list_extracts.py "$REGION" --parts "$PARTS" --part "$PART" \
+            --all-out extract-list/all-extracts.txt > extracts.txt
+          echo "Part $PART of $PARTS: $(wc -l < extracts.txt) of $(wc -l < extract-list/all-extracts.txt) extracts."
+          cat extracts.txt
 
       - name: Download, pre-filter, and build this region's tiles
         if: steps.check.outputs.reached == 'true'
@@ -114,12 +145,19 @@ jobs:
           done < extracts.txt
 
           python build_poi_tiles.py filtered/*.osm.pbf \
-            --out "tiles-${{ inputs.region }}" \
+            --out "tiles-out" \
             --index "sparse_file_array,$RUNNER_TEMP/poi-tiles-node-index"
 
       - uses: actions/upload-artifact@v4
         if: steps.check.outputs.reached == 'true'
         with:
-          name: tiles-${{ inputs.region }}
-          path: tiles-${{ inputs.region }}/
+          name: tiles-${{ inputs.region }}-${{ inputs.part }}-of-${{ inputs.parts }}
+          path: tiles-out/
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.reached == 'true'
+        with:
+          name: extracts-${{ inputs.region }}-${{ inputs.part }}-of-${{ inputs.parts }}
+          path: extract-list/
           retention-days: 14

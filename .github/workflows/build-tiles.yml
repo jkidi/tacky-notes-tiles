@@ -5,22 +5,28 @@ name: Build and deploy POI tiles
 # README.md for the full pipeline description, how to run it locally, and
 # how to enable Pages.
 #
-# Shape: for each region in regions.txt, a chain of up to five attempts at
+# Shape: for each region in regions.txt (or each part of one, for a region
+# split into parts there), a chain of up to five attempts at
 # build-region.yml (which expands the region to its leaf extracts with
 # list_extracts.py, downloads and pre-filters them with osmium-tool, then
-# builds that region's own tile set and uploads it as a workflow artifact),
-# each on a new runner until one can reach Geofabrik -- then one merge job
-# that downloads every region's artifact, merges them (deduplicating a
+# builds that region's (or part's) own tile set and uploads it as a workflow
+# artifact), each on a new runner until one can reach Geofabrik -- then one
+# merge job that downloads every region's artifact, merges them (deduplicating a
 # border POI that landed in more than one region -- see merge_tiles.py),
 # size-checks the result, and deploys it to Pages.
 
 on:
   schedule:
-    # Every Monday at 03:17 UTC. An off-the-hour minute so this doesn't line
-    # up with the stampede of jobs everyone else schedules for :00.
-    - cron: "17 3 * * 1"
+    # Every Wednesday at 15:17 UTC (10:17 in New York in winter, 11:17 in
+    # summer). An off-the-hour minute so this doesn't line up with the
+    # stampede of jobs everyone else schedules for :00. It used to run on
+    # Mondays at 03:17 UTC, and from 2026-11-02 every one of those runs ran
+    # out of time downloading from Geofabrik, while builds pushed at other
+    # times (2026-11-27/28) took about 1.5 hours, so it moved away from
+    # early Monday.
+    - cron: "17 15 * * 3"
   # A change to the pipeline itself rebuilds right away instead of waiting
-  # for Monday. Docs and tests alone don't.
+  # for the weekly run. Docs and tests alone don't.
   push:
     branches: [master]
     paths:
@@ -40,91 +46,309 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Each region gets a chain of up to five attempts, each a fresh job and so
-  # a fresh runner (see build-region.yml for why). Attempt k+1 runs only
+  # Each region (or each part of a region split into parts in regions.txt,
+  # as <region>-part<K>-<attempt>) gets a chain of up to five attempts, each
+  # a fresh job and so a fresh runner (see build-region.yml for why). Attempt k+1 runs only
   # if attempt k's runner couldn't reach Geofabrik (reached == 'false');
   # a real failure stops the chain. The last attempt fails instead of
   # handing over. Actions has no loops, and a job that needs a matrix job
   # waits for every matrix entry, so the chains are written out by hand.
-  # Adding a region means adding its five jobs here, to merge-and-deploy's
-  # needs, and to regions.txt (test_workflows.py checks all three agree).
+  # Adding a region (or a part) means adding its five jobs here, to
+  # merge-and-deploy's needs, and to regions.txt (test_workflows.py checks
+  # all three agree).
 
-  europe-1:
-    name: europe (try 1)
+  europe-part1-1:
+    name: europe part 1/3 (try 1)
     uses: ./.github/workflows/build-region.yml
     with:
       region: europe
+      part: 1
+      parts: 3
 
-  europe-2:
-    name: europe (try 2)
-    needs: europe-1
-    if: needs.europe-1.outputs.reached == 'false'
+  europe-part1-2:
+    name: europe part 1/3 (try 2)
+    needs: europe-part1-1
+    if: needs.europe-part1-1.outputs.reached == 'false'
     uses: ./.github/workflows/build-region.yml
     with:
       region: europe
+      part: 1
+      parts: 3
 
-  europe-3:
-    name: europe (try 3)
-    needs: europe-2
-    if: needs.europe-2.outputs.reached == 'false'
+  europe-part1-3:
+    name: europe part 1/3 (try 3)
+    needs: europe-part1-2
+    if: needs.europe-part1-2.outputs.reached == 'false'
     uses: ./.github/workflows/build-region.yml
     with:
       region: europe
+      part: 1
+      parts: 3
 
-  europe-4:
-    name: europe (try 4)
-    needs: europe-3
-    if: needs.europe-3.outputs.reached == 'false'
+  europe-part1-4:
+    name: europe part 1/3 (try 4)
+    needs: europe-part1-3
+    if: needs.europe-part1-3.outputs.reached == 'false'
     uses: ./.github/workflows/build-region.yml
     with:
       region: europe
+      part: 1
+      parts: 3
 
-  europe-5:
-    name: europe (try 5)
-    needs: europe-4
-    if: needs.europe-4.outputs.reached == 'false'
+  europe-part1-5:
+    name: europe part 1/3 (try 5)
+    needs: europe-part1-4
+    if: needs.europe-part1-4.outputs.reached == 'false'
     uses: ./.github/workflows/build-region.yml
     with:
       region: europe
+      part: 1
+      parts: 3
       last_attempt: true
 
-  north-america-1:
-    name: north-america (try 1)
+  europe-part2-1:
+    name: europe part 2/3 (try 1)
     uses: ./.github/workflows/build-region.yml
     with:
-      region: north-america
+      region: europe
+      part: 2
+      parts: 3
 
-  north-america-2:
-    name: north-america (try 2)
-    needs: north-america-1
-    if: needs.north-america-1.outputs.reached == 'false'
+  europe-part2-2:
+    name: europe part 2/3 (try 2)
+    needs: europe-part2-1
+    if: needs.europe-part2-1.outputs.reached == 'false'
     uses: ./.github/workflows/build-region.yml
     with:
-      region: north-america
+      region: europe
+      part: 2
+      parts: 3
 
-  north-america-3:
-    name: north-america (try 3)
-    needs: north-america-2
-    if: needs.north-america-2.outputs.reached == 'false'
+  europe-part2-3:
+    name: europe part 2/3 (try 3)
+    needs: europe-part2-2
+    if: needs.europe-part2-2.outputs.reached == 'false'
     uses: ./.github/workflows/build-region.yml
     with:
-      region: north-america
+      region: europe
+      part: 2
+      parts: 3
 
-  north-america-4:
-    name: north-america (try 4)
-    needs: north-america-3
-    if: needs.north-america-3.outputs.reached == 'false'
+  europe-part2-4:
+    name: europe part 2/3 (try 4)
+    needs: europe-part2-3
+    if: needs.europe-part2-3.outputs.reached == 'false'
     uses: ./.github/workflows/build-region.yml
     with:
-      region: north-america
+      region: europe
+      part: 2
+      parts: 3
 
-  north-america-5:
-    name: north-america (try 5)
-    needs: north-america-4
-    if: needs.north-america-4.outputs.reached == 'false'
+  europe-part2-5:
+    name: europe part 2/3 (try 5)
+    needs: europe-part2-4
+    if: needs.europe-part2-4.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: europe
+      part: 2
+      parts: 3
+      last_attempt: true
+
+  europe-part3-1:
+    name: europe part 3/3 (try 1)
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: europe
+      part: 3
+      parts: 3
+
+  europe-part3-2:
+    name: europe part 3/3 (try 2)
+    needs: europe-part3-1
+    if: needs.europe-part3-1.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: europe
+      part: 3
+      parts: 3
+
+  europe-part3-3:
+    name: europe part 3/3 (try 3)
+    needs: europe-part3-2
+    if: needs.europe-part3-2.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: europe
+      part: 3
+      parts: 3
+
+  europe-part3-4:
+    name: europe part 3/3 (try 4)
+    needs: europe-part3-3
+    if: needs.europe-part3-3.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: europe
+      part: 3
+      parts: 3
+
+  europe-part3-5:
+    name: europe part 3/3 (try 5)
+    needs: europe-part3-4
+    if: needs.europe-part3-4.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: europe
+      part: 3
+      parts: 3
+      last_attempt: true
+
+  north-america-part1-1:
+    name: north-america part 1/3 (try 1)
     uses: ./.github/workflows/build-region.yml
     with:
       region: north-america
+      part: 1
+      parts: 3
+
+  north-america-part1-2:
+    name: north-america part 1/3 (try 2)
+    needs: north-america-part1-1
+    if: needs.north-america-part1-1.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 1
+      parts: 3
+
+  north-america-part1-3:
+    name: north-america part 1/3 (try 3)
+    needs: north-america-part1-2
+    if: needs.north-america-part1-2.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 1
+      parts: 3
+
+  north-america-part1-4:
+    name: north-america part 1/3 (try 4)
+    needs: north-america-part1-3
+    if: needs.north-america-part1-3.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 1
+      parts: 3
+
+  north-america-part1-5:
+    name: north-america part 1/3 (try 5)
+    needs: north-america-part1-4
+    if: needs.north-america-part1-4.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 1
+      parts: 3
+      last_attempt: true
+
+  north-america-part2-1:
+    name: north-america part 2/3 (try 1)
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 2
+      parts: 3
+
+  north-america-part2-2:
+    name: north-america part 2/3 (try 2)
+    needs: north-america-part2-1
+    if: needs.north-america-part2-1.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 2
+      parts: 3
+
+  north-america-part2-3:
+    name: north-america part 2/3 (try 3)
+    needs: north-america-part2-2
+    if: needs.north-america-part2-2.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 2
+      parts: 3
+
+  north-america-part2-4:
+    name: north-america part 2/3 (try 4)
+    needs: north-america-part2-3
+    if: needs.north-america-part2-3.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 2
+      parts: 3
+
+  north-america-part2-5:
+    name: north-america part 2/3 (try 5)
+    needs: north-america-part2-4
+    if: needs.north-america-part2-4.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 2
+      parts: 3
+      last_attempt: true
+
+  north-america-part3-1:
+    name: north-america part 3/3 (try 1)
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 3
+      parts: 3
+
+  north-america-part3-2:
+    name: north-america part 3/3 (try 2)
+    needs: north-america-part3-1
+    if: needs.north-america-part3-1.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 3
+      parts: 3
+
+  north-america-part3-3:
+    name: north-america part 3/3 (try 3)
+    needs: north-america-part3-2
+    if: needs.north-america-part3-2.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 3
+      parts: 3
+
+  north-america-part3-4:
+    name: north-america part 3/3 (try 4)
+    needs: north-america-part3-3
+    if: needs.north-america-part3-3.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 3
+      parts: 3
+
+  north-america-part3-5:
+    name: north-america part 3/3 (try 5)
+    needs: north-america-part3-4
+    if: needs.north-america-part3-4.outputs.reached == 'false'
+    uses: ./.github/workflows/build-region.yml
+    with:
+      region: north-america
+      part: 3
+      parts: 3
       last_attempt: true
 
   central-america-1:
@@ -246,16 +470,36 @@ jobs:
 
   merge-and-deploy:
     needs:
-      - europe-1
-      - europe-2
-      - europe-3
-      - europe-4
-      - europe-5
-      - north-america-1
-      - north-america-2
-      - north-america-3
-      - north-america-4
-      - north-america-5
+      - europe-part1-1
+      - europe-part1-2
+      - europe-part1-3
+      - europe-part1-4
+      - europe-part1-5
+      - europe-part2-1
+      - europe-part2-2
+      - europe-part2-3
+      - europe-part2-4
+      - europe-part2-5
+      - europe-part3-1
+      - europe-part3-2
+      - europe-part3-3
+      - europe-part3-4
+      - europe-part3-5
+      - north-america-part1-1
+      - north-america-part1-2
+      - north-america-part1-3
+      - north-america-part1-4
+      - north-america-part1-5
+      - north-america-part2-1
+      - north-america-part2-2
+      - north-america-part2-3
+      - north-america-part2-4
+      - north-america-part2-5
+      - north-america-part3-1
+      - north-america-part3-2
+      - north-america-part3-3
+      - north-america-part3-4
+      - north-america-part3-5
       - central-america-1
       - central-america-2
       - central-america-3
@@ -298,18 +542,42 @@ jobs:
           pattern: tiles-*
           path: region-tiles
 
-      # A region with no artifact here (say its attempt was cancelled at the
-      # time limit) would otherwise be silently missing from the deploy.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: extracts-*
+          path: region-extracts
+
+      # A region or part with no artifact here (say its attempt was cancelled
+      # at the time limit) would otherwise be silently missing from the
+      # deploy. And every part of a region must have split the same list of
+      # extracts, or some extracts could fall between the parts.
       - name: Check that every region in regions.txt was built
         run: |
           set -euo pipefail
           missing=0
-          for region in $(grep -vE '^\s*(#|$)' regions.txt); do
-            if [ ! -d "region-tiles/tiles-$region" ]; then
-              echo "::error::No tiles were built for $region."
-              missing=1
-            fi
-          done
+          while read -r region parts _; do
+            parts="${parts:-1}"
+            first=""
+            for k in $(seq 1 "$parts"); do
+              name="$region-$k-of-$parts"
+              if [ ! -d "region-tiles/tiles-$name" ]; then
+                echo "::error::No tiles were built for $region (part $k of $parts)."
+                missing=1
+                continue
+              fi
+              list="region-extracts/extracts-$name/all-extracts.txt"
+              if [ ! -f "$list" ]; then
+                echo "::error::No extract list for $region (part $k of $parts)."
+                missing=1
+              elif [ -z "$first" ]; then
+                first="$list"
+              elif ! cmp -s "$first" "$list"; then
+                echo "::error::The parts of $region worked from different extract lists, so some extracts may be missing:"
+                diff "$first" "$list" || true
+                missing=1
+              fi
+            done
+          done < <(grep -vE '^\s*(#|$)' regions.txt)
           exit "$missing"
 
       - name: Merge regions (dedupe border POIs by osmId) and check size

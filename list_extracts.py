@@ -5,6 +5,7 @@ south-america, australia-oceania -- see README.md "Coverage").
 
 Usage:
     python list_extracts.py <region> [--index-url URL] [--size-threshold-bytes N]
+                            [--parts N --part K [--all-out FILE]]
 
 Reads Geofabrik's index-v1(-nogeom).json (default:
 https://download.geofabrik.de/index-v1-nogeom.json) and prints one Geofabrik
@@ -53,6 +54,27 @@ this writing) and re-measuring recursively adds a lot of complexity for a
 case that doesn't currently exist. If that ever changes, re-derive/extend
 this rather than assuming a single level is still enough.
 
+Splitting a region into parts
+-----------------------------
+
+A big region (Europe, North America) can take longer to download than one
+GitHub runner may run, so build-tiles.yml can build it as N parts, each on
+its own runner. `--parts N --part K` prints only part K's share of the list:
+every Nth extract, starting at the Kth (`split_into_parts`). Taking every Nth
+spreads a split country's subdivisions, and the big and small extracts,
+across the parts instead of giving one part a whole country.
+
+Every part works out the full list itself, so the parts only cover the
+region exactly when they all get the same list. Two things keep that so:
+
+- With more than one part, a country whose size lookup still fails after the
+  retries fails the step instead of being treated as big, since another
+  part's lookup may have worked and chosen differently. build-region.yml's
+  "List this region's extracts" step is one that rerun-failed.yml reruns.
+- `--all-out FILE` writes the full, unsplit list, and the deploy job checks
+  that every part of a region wrote the same one (it can differ if, say, a
+  country crossed the size threshold between a part and a rerun of another).
+
 Territories the selection rule above misses entirely
 ------------------------------------------------------
 
@@ -72,6 +94,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 from typing import Callable
 
 import requests
@@ -222,6 +245,36 @@ def select_extracts(
     return paths
 
 
+class SizeLookupFailed(Exception):
+    """A country's size couldn't be learned when the caller can't afford to
+    guess (see `strict_sizes`). Deliberately not a RequestException, so
+    `select_extracts` doesn't treat it as "assume big"."""
+
+
+def strict_sizes(get_size_bytes: Callable[[dict], int]) -> Callable[[dict], int]:
+    """[get_size_bytes], but a failed lookup raises SizeLookupFailed instead
+    of letting `select_extracts` assume the country is big. Used when a region
+    is built in parts: every part has to arrive at the same list (see the
+    module docstring's "Splitting a region into parts")."""
+
+    def lookup(props: dict) -> int:
+        try:
+            return get_size_bytes(props)
+        except requests.RequestException as error:
+            raise SizeLookupFailed(f"couldn't get {props.get('id', '?')}'s size ({error})") from error
+
+    return lookup
+
+
+def split_into_parts(paths: list[str], parts: int, part: int) -> list[str]:
+    """Part [part] (1-based) of [parts]: every [parts]th path, starting at the
+    [part]th. Across part = 1..parts, every path lands in exactly one part,
+    and the parts' counts differ by at most one."""
+    if parts < 1 or not 1 <= part <= parts:
+        raise ValueError(f"part must be between 1 and parts ({parts}), got {part}")
+    return [path for i, path in enumerate(paths) if i % parts == part - 1]
+
+
 def fetch_index(index_url: str) -> dict:
     response = INDEX_SESSION.get(index_url, timeout=REQUEST_TIMEOUT_SECONDS)
     response.raise_for_status()
@@ -247,16 +300,31 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_SIZE_THRESHOLD_BYTES,
         help=f"A country extract over this size is replaced by its own children (default {DEFAULT_SIZE_THRESHOLD_BYTES}).",
     )
+    parser.add_argument(
+        "--parts", type=int, default=1, help="Split the region's list into this many parts (default 1: no split)."
+    )
+    parser.add_argument("--part", type=int, default=1, help="Which part to print, from 1 to --parts (default 1).")
+    parser.add_argument("--all-out", type=Path, help="Also write the full, unsplit list to this file.")
     args = parser.parse_args(argv)
+    if args.parts < 1 or not 1 <= args.part <= args.parts:
+        parser.error(f"--part must be between 1 and --parts ({args.parts}), got {args.part}")
 
     props_by_id = index_by_id(fetch_index(args.index_url))
     if args.region not in props_by_id:
         print(f"ERROR: {args.region!r} is not a known Geofabrik region id.", file=sys.stderr)
         return 1
 
-    for path in select_extracts(
-        args.region, props_by_id, http_head_content_length, args.size_threshold_bytes, EXTRA_EXTRACTS
-    ):
+    get_size_bytes = strict_sizes(http_head_content_length) if args.parts > 1 else http_head_content_length
+    try:
+        paths = select_extracts(args.region, props_by_id, get_size_bytes, args.size_threshold_bytes, EXTRA_EXTRACTS)
+    except SizeLookupFailed as error:
+        print(f"ERROR: {error}. With --parts, every part must choose the same extracts, so not guessing.", file=sys.stderr)
+        return 1
+
+    if args.all_out is not None:
+        args.all_out.write_text("".join(f"{path}\n" for path in paths), encoding="utf-8")
+
+    for path in split_into_parts(paths, args.parts, args.part):
         print(path)
 
     return 0

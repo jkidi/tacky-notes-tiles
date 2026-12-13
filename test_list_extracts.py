@@ -6,7 +6,9 @@ Run with:
     python -m unittest test_list_extracts.py
 """
 
+import io
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -204,6 +206,90 @@ class SelectExtractsTest(unittest.TestCase):
             "africa/canary-islands",
         ]:
             self.assertIn(expected, paths)
+
+
+class SplitIntoPartsTest(unittest.TestCase):
+    PATHS = [f"europe/country-{i:02d}" for i in range(10)]
+
+    def test_every_path_lands_in_exactly_one_part(self):
+        for parts in (1, 2, 3, 4):
+            with self.subTest(parts=parts):
+                split = [le.split_into_parts(self.PATHS, parts, k) for k in range(1, parts + 1)]
+                self.assertEqual(sorted(p for part in split for p in part), self.PATHS)
+                sizes = [len(part) for part in split]
+                self.assertLessEqual(max(sizes) - min(sizes), 1)
+
+    def test_one_part_is_the_whole_list_in_order(self):
+        self.assertEqual(le.split_into_parts(self.PATHS, 1, 1), self.PATHS)
+
+    def test_neighbouring_extracts_go_to_different_parts(self):
+        # A split country's subdivisions sit next to each other in the list,
+        # so taking every Nth spreads them across the parts.
+        self.assertEqual(
+            le.split_into_parts(self.PATHS, 3, 1),
+            ["europe/country-00", "europe/country-03", "europe/country-06", "europe/country-09"],
+        )
+        self.assertEqual(
+            le.split_into_parts(self.PATHS, 3, 2), ["europe/country-01", "europe/country-04", "europe/country-07"]
+        )
+
+    def test_rejects_a_part_out_of_range(self):
+        for parts, part in ((3, 0), (3, 4), (0, 1)):
+            with self.subTest(parts=parts, part=part), self.assertRaises(ValueError):
+                le.split_into_parts(self.PATHS, parts, part)
+
+
+def _timeout(_props):
+    raise le.requests.Timeout("stalled")
+
+
+class StrictSizesTest(unittest.TestCase):
+    def test_a_failed_lookup_raises_instead_of_assuming_big(self):
+        with self.assertRaises(le.SizeLookupFailed):
+            le.select_extracts("europe", FIXTURE_PROPS_BY_ID, le.strict_sizes(_timeout))
+
+    def test_a_working_lookup_is_unchanged(self):
+        self.assertEqual(
+            le.select_extracts("europe", FIXTURE_PROPS_BY_ID, le.strict_sizes(_size_from_fixture)),
+            le.select_extracts("europe", FIXTURE_PROPS_BY_ID, _size_from_fixture),
+        )
+
+
+class MainPartsTest(unittest.TestCase):
+    def run_main(self, argv, head):
+        out = io.StringIO()
+        index = {"features": [{"properties": props} for props in FIXTURE_PROPS_BY_ID.values()]}
+        with mock.patch.object(le, "fetch_index", return_value=index), mock.patch.object(
+            le, "http_head_content_length", side_effect=head
+        ), mock.patch("sys.stdout", out), mock.patch("sys.stderr", io.StringIO()):
+            code = le.main(argv)
+        return code, out.getvalue().split()
+
+    def test_parts_together_cover_the_whole_list_and_all_out_writes_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            all_out = Path(tmp) / "all.txt"
+            code, whole = self.run_main(["north-america"], _size_from_fixture)
+            self.assertEqual(code, 0)
+            printed = []
+            for k in (1, 2, 3):
+                code, part = self.run_main(
+                    ["north-america", "--parts", "3", "--part", str(k), "--all-out", str(all_out)],
+                    _size_from_fixture,
+                )
+                self.assertEqual(code, 0)
+                self.assertEqual(all_out.read_text(encoding="utf-8").split(), whole)
+                printed.extend(part)
+            self.assertEqual(sorted(printed), sorted(whole))
+
+    def test_with_parts_a_failed_size_lookup_fails_the_step(self):
+        code, printed = self.run_main(["europe", "--parts", "3", "--part", "1"], _timeout)
+        self.assertEqual(code, 1)
+        self.assertEqual(printed, [])
+
+    def test_without_parts_a_failed_size_lookup_still_splits_the_country(self):
+        code, printed = self.run_main(["europe"], _timeout)
+        self.assertEqual(code, 0)
+        self.assertIn("europe/poland/mazowieckie", printed)
 
 
 class IndexByIdTest(unittest.TestCase):
