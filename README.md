@@ -37,12 +37,16 @@ free straight off this repo's Pages site.
   legitimately appear in both, and this is where that gets collapsed back
   down to one copy.
 - **`.github/workflows/build-tiles.yml`** -- the pipeline above, run weekly
-  (and on manual dispatch, or a push that changes the pipeline's code or
-  workflows): for each region, up to five attempts at
+  on Wednesdays at 15:17 UTC (and on manual dispatch, or a push that changes
+  the pipeline's code or workflows): for each region, up to five attempts at
   **`.github/workflows/build-region.yml`** (download -> pre-filter with
   `osmium tags-filter` -> `build_poi_tiles.py` -> upload as an artifact),
   then one job that downloads every region's artifact, checks none is
   missing, merges them, checks the total size, and deploys to GitHub Pages.
+  Europe and North America are each built in three parts (`regions.txt`),
+  each part on its own runner with a third of the region's extracts
+  (`list_extracts.py --parts`), because as single jobs they ran past
+  GitHub's time limit.
   Each attempt first runs `check_geofabrik.sh`. Geofabrik blocks some of
   GitHub's shared runner address ranges (whole /24s it saw abuse from), so
   if the runner can't reach it, the attempt hands over to the next one on a
@@ -223,9 +227,10 @@ actually hitting that ceiling.
 
 #### If the size check fails
 
-Drop a region from **both** `build-tiles.yml` (its five `<region>-1` to
-`<region>-5` attempt jobs, and the same names in `merge-and-deploy`'s
-`needs`) and `regions.txt`, rather than raising `--max-bytes` past what
+Drop a region from **both** `build-tiles.yml` (its attempt jobs,
+`<region>-1` to `<region>-5` or each part's `<region>-part<K>-1` to
+`<region>-part<K>-5`, and the same names in `merge-and-deploy`'s `needs`)
+and `regions.txt`, rather than raising `--max-bytes` past what
 Pages can reasonably serve. The attempt jobs are what CI actually runs;
 `regions.txt` is only read by the deploy job's "was every region built"
 check, so removing a region from `regions.txt` alone would not stop that
@@ -267,10 +272,12 @@ served from differs.
 
 ## Adding a region
 
-Append a Geofabrik top-level region id (e.g. `asia`) to `regions.txt`, and
-add its five attempt jobs (copy another region's `<region>-1` to
-`<region>-5`) to `build-tiles.yml` along with those names in
-`merge-and-deploy`'s `needs`; `python -m unittest test_workflows` checks
+Append a Geofabrik top-level region id (e.g. `asia`) to `regions.txt`,
+optionally followed by a number of parts (e.g. `asia 3`) if it's too big for
+one job, and add its five attempt jobs (copy another region's `<region>-1`
+to `<region>-5`, or for each part `<region>-part<K>-1` to
+`<region>-part<K>-5` with `part` and `parts` inputs) to `build-tiles.yml`
+along with those names in `merge-and-deploy`'s `needs`; `python -m unittest test_workflows` checks
 they all agree. `list_extracts.py` figures out that
 region's actual leaf extracts (and any size-based country splitting) on its
 own at build time -- nothing else needs to change by hand.
