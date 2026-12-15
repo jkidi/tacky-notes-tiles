@@ -259,11 +259,28 @@ class MainPartsTest(unittest.TestCase):
     def run_main(self, argv, head):
         out = io.StringIO()
         index = {"features": [{"properties": props} for props in FIXTURE_PROPS_BY_ID.values()]}
+        sessions = []
+
+        def fake_head(props, session=None):
+            sessions.append(session)
+            return head(props)
+
         with mock.patch.object(le, "fetch_index", return_value=index), mock.patch.object(
-            le, "http_head_content_length", side_effect=head
+            le, "http_head_content_length", side_effect=fake_head
         ), mock.patch("sys.stdout", out), mock.patch("sys.stderr", io.StringIO()):
             code = le.main(argv)
+        self.sessions = sessions
         return code, out.getvalue().split()
+
+    def test_with_parts_size_lookups_use_the_patient_session(self):
+        self.run_main(["europe", "--parts", "3", "--part", "1"], _size_from_fixture)
+        self.assertTrue(self.sessions)
+        self.assertTrue(all(session is le.INDEX_SESSION for session in self.sessions))
+
+    def test_without_parts_size_lookups_use_the_default_session(self):
+        self.run_main(["europe"], _size_from_fixture)
+        self.assertTrue(self.sessions)
+        self.assertTrue(all(session is None for session in self.sessions))
 
     def test_parts_together_cover_the_whole_list_and_all_out_writes_it(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -353,6 +370,11 @@ class RetryTest(unittest.TestCase):
         url, calls = self.serve(failures=2)
         self.assertEqual(le.http_head_content_length({"urls": {"pbf": url}}), 1234)
         self.assertEqual(calls, ["HEAD", "HEAD", "HEAD"])
+
+    def test_head_with_the_index_session_outlasts_an_outage_the_default_would_not(self):
+        url, calls = self.serve(failures=le.RETRY.total + 1)
+        self.assertEqual(le.http_head_content_length({"urls": {"pbf": url}}, le.INDEX_SESSION), 1234)
+        self.assertEqual(len(calls), le.RETRY.total + 2)
 
     def test_index_download_retries_until_geofabrik_answers(self):
         url, calls = self.serve(failures=2)
