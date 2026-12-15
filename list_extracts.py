@@ -136,6 +136,9 @@ SESSION = http_session()
 # Geofabrik stalls instead of refusing (~16 minutes at worst). The
 # per-country size lookups keep the shorter RETRY, since a failed one only
 # costs a split (see select_extracts). backoff_max needs urllib3 2.
+# With --parts, a failed size lookup fails the step instead of costing a
+# split (see strict_sizes), so those lookups use this patient session too:
+# on 2026-12-15 one part's lookup for Latvia gave up after RETRY's tries.
 INDEX_RETRY = RETRY.new(total=8, backoff_max=180)
 INDEX_SESSION = http_session(INDEX_RETRY)
 
@@ -281,11 +284,12 @@ def fetch_index(index_url: str) -> dict:
     return response.json()
 
 
-def http_head_content_length(props: dict) -> int:
+def http_head_content_length(props: dict, session: requests.Session | None = None) -> int:
     """A real `get_size_bytes` for `select_extracts`: HTTP HEAD's
     `Content-Length` for a country's `urls.pbf` (no body downloaded, just to
-    learn its size)."""
-    response = SESSION.head(props["urls"]["pbf"], timeout=REQUEST_TIMEOUT_SECONDS, allow_redirects=True)
+    learn its size). [session] defaults to SESSION's shorter retries."""
+    session = session or SESSION
+    response = session.head(props["urls"]["pbf"], timeout=REQUEST_TIMEOUT_SECONDS, allow_redirects=True)
     response.raise_for_status()
     return int(response.headers["Content-Length"])
 
@@ -314,7 +318,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {args.region!r} is not a known Geofabrik region id.", file=sys.stderr)
         return 1
 
-    get_size_bytes = strict_sizes(http_head_content_length) if args.parts > 1 else http_head_content_length
+    if args.parts > 1:
+        # A failed lookup would fail the step, so wait out an outage as
+        # patiently as the index fetch does.
+        get_size_bytes = strict_sizes(lambda props: http_head_content_length(props, INDEX_SESSION))
+    else:
+        get_size_bytes = http_head_content_length
     try:
         paths = select_extracts(args.region, props_by_id, get_size_bytes, args.size_threshold_bytes, EXTRA_EXTRACTS)
     except SizeLookupFailed as error:
