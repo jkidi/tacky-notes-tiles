@@ -61,8 +61,11 @@ jobs:
     # close as it's safe to go to GitHub-hosted runners' 360-minute hard cap.
     # Even that wasn't enough: on 2026-11-30 Europe, and on 2026-12-07 Europe
     # and North America, ran out of time again, while the same builds took
-    # about 1.5 hours on 2026-11-27/28. So those two regions are now built in
-    # three parts each (regions.txt), each part on its own runner.
+    # about 1.5 hours on 2026-11-27/28. So those two regions are built in
+    # parts (regions.txt), each part on its own runner. Three parts each
+    # weren't enough either: on 2026-12-13, with Geofabrik sending about
+    # 1 MB/s, North America's slowest part took 344 minutes and Europe's
+    # 323, so they're now five parts each.
     timeout-minutes: 350
     outputs:
       reached: ${{ steps.check.outputs.reached }}

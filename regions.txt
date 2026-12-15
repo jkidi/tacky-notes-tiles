@@ -16,8 +16,8 @@
 # are kept in sync with this file by hand (test_workflows.py checks they
 # agree); the deploy job reads this file to check that every region, and
 # every part of one, was built.
-europe 3
-north-america 3
+europe 5
+north-america 5
 central-america
 south-america
 australia-oceania

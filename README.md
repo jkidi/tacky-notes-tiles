@@ -43,8 +43,8 @@ free straight off this repo's Pages site.
   `osmium tags-filter` -> `build_poi_tiles.py` -> upload as an artifact),
   then one job that downloads every region's artifact, checks none is
   missing, merges them, checks the total size, and deploys to GitHub Pages.
-  Europe and North America are each built in three parts (`regions.txt`),
-  each part on its own runner with a third of the region's extracts
+  Europe and North America are each built in five parts (`regions.txt`),
+  each part on its own runner with a fifth of the region's extracts
   (`list_extracts.py --parts`), because as single jobs they ran past
   GitHub's time limit.
   Each attempt first runs `check_geofabrik.sh`. Geofabrik blocks some of

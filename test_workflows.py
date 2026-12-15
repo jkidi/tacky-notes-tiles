@@ -75,6 +75,15 @@ class BuildTilesTest(unittest.TestCase):
                         self.assertEqual(job.get("needs"), previous)
                         self.assertEqual(job.get("if"), f"needs.{previous}.outputs.reached == 'false'")
 
+    def test_no_job_is_defined_twice(self):
+        # PyYAML keeps the last of two same-named keys without complaint, so
+        # count the job definitions in the text itself.
+        text = (WORKFLOWS / "build-tiles.yml").read_text(encoding="utf-8")
+        jobs_text = text[text.index("\njobs:\n") :]
+        names = re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", jobs_text, flags=re.MULTILINE)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(len(names), len(self.jobs))
+
     def test_merge_waits_for_every_attempt(self):
         merge = self.jobs["merge-and-deploy"]
         expected = [f"{prefix}-{k}" for prefix, *_ in units() for k in range(1, ATTEMPTS + 1)]
