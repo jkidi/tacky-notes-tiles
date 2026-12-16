@@ -50,6 +50,9 @@ FIXTURE_PROPS_BY_ID = {
     "us/california": _props("us/california", parent="north-america", path="north-america/us/california"),
     "us/nevada": _props("us/nevada", parent="north-america", path="north-america/us/nevada"),
     "us-midwest": _props("us-midwest", parent="north-america", path="north-america/us-midwest"),
+    # Geofabrik really files its multi-state extracts under "us" by parent,
+    # overlapping the id-prefixed states.
+    "us-west": _props("us-west", parent="us", path="north-america/us-west"),
     "canada": _props("canada", parent="north-america", iso="CA", path="north-america/canada"),
 }
 
@@ -97,6 +100,9 @@ class ChildrenOfTest(unittest.TestCase):
 
     def test_id_prefix_based_children(self):
         self.assertEqual(le.children_of("us", FIXTURE_PROPS_BY_ID), ["us/california", "us/nevada"])
+
+    def test_multi_state_extracts_filed_by_parent_are_left_out_when_states_exist(self):
+        self.assertNotIn("us-west", le.children_of("us", FIXTURE_PROPS_BY_ID))
 
     def test_no_children_for_a_country_with_none_listed(self):
         self.assertEqual(le.children_of("andorra", FIXTURE_PROPS_BY_ID), [])
