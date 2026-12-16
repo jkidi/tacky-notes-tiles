@@ -115,6 +115,7 @@ class BuildTilesTest(unittest.TestCase):
             ".github/workflows/build-region.yml",
             "build_poi_tiles.py",
             "check_geofabrik.sh",
+            "download_extract.sh",
             "list_extracts.py",
             "merge_tiles.py",
             "regions.txt",

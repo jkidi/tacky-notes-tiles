@@ -194,10 +194,19 @@ def country_candidates(region: str, props_by_id: PropsById) -> list[str]:
 
 def children_of(country_id: str, props_by_id: PropsById) -> list[str]:
     """Every entry that's a subdivision of [country_id], under either
-    Geofabrik nesting convention (see the module docstring)."""
-    by_parent = {id_ for id_, props in props_by_id.items() if props.get("parent") == country_id}
+    Geofabrik nesting convention (see the module docstring).
+
+    When a country has id-prefixed subdivisions ("us/california"), only those
+    count: Geofabrik also files multi-state convenience extracts under the US
+    by "parent" ("us-west", "us-south", "us-midwest", "us-northeast",
+    "us-pacific"), and those overlap the states entirely. Until 2026-12-16
+    they were downloaded alongside every state, a second copy of most of the
+    US and the largest files in the build."""
     by_id_prefix = {id_ for id_ in props_by_id if id_.startswith(country_id + "/")}
-    return sorted(by_parent | by_id_prefix)
+    if by_id_prefix:
+        return sorted(by_id_prefix)
+    by_parent = {id_ for id_, props in props_by_id.items() if props.get("parent") == country_id}
+    return sorted(by_parent)
 
 
 def select_extracts(

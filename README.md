@@ -142,7 +142,7 @@ Exits non-zero (after still writing the merged output) if the result is over
 Pure logic tests, no `.osm.pbf` parsing and no real network calls:
 
 ```
-python -m unittest test_build_poi_tiles.py test_merge_tiles.py test_list_extracts.py test_workflows.py
+python -m unittest test_build_poi_tiles.py test_merge_tiles.py test_list_extracts.py test_workflows.py test_download_extract.py
 ```
 
 `test_workflows.py` checks that the workflows' hand-written attempt chains
