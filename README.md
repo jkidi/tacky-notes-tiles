@@ -52,12 +52,16 @@ free straight off this repo's Pages site.
   if the runner can't reach it, the attempt hands over to the next one on a
   new runner within about 20 seconds. The last attempt fails instead, with
   network diagnostics saying who refused the connection.
-- **`.github/workflows/rerun-failed.yml`** -- when a build on `master` fails
-  because a region's last attempt still couldn't reach Geofabrik, reruns its
-  failed jobs (and the deploy after them) up to two more times. It doesn't
-  rerun a failure later in the build (likely a real bug), a build that was
-  cancelled by hand, a region whose attempt hit its time limit, or a build
-  that a newer one has replaced.
+- **`.github/workflows/rerun-failed.yml`** (`rerun_failed.py`) -- after
+  every build on `master`, and once a day: if the newest build failed,
+  reruns its failed jobs (and the deploy after them) once, whatever the
+  cause, including a part that ran out of time. A second attempt that only
+  failed reaching Geofabrik gets one more. It leaves builds cancelled by
+  hand alone, never reruns a build that a newer one has replaced or one
+  that failed over two days ago, and never opens issues or sends anything.
+  `python rerun_failed.py --repo jkidi/tacky-notes-tiles --dry-run` prints
+  what it would do now, and `--as-newest RUN_ID` what it would have done
+  after that run.
 
 ## Coverage
 

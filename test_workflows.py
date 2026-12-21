@@ -1,8 +1,8 @@
 """Checks the hand-written parts of the GitHub Actions workflows agree with
 each other and with regions.txt: every region, and every part of a region
 split into parts, has a complete chain of attempts in build-tiles.yml,
-merge-and-deploy waits for all of them, and rerun-failed.yml still
-recognises the step names it matches on.
+merge-and-deploy waits for all of them, and rerun_failed.py still
+recognises the step and job names it matches on.
 
 Needs PyYAML (not a pipeline dependency); skipped without it."""
 
@@ -143,17 +143,29 @@ class BuildRegionTest(unittest.TestCase):
 
 @unittest.skipIf(yaml is None, "PyYAML not installed")
 class RerunFailedTest(unittest.TestCase):
-    def test_retryable_step_names_exist_in_build_region(self):
-        rerun_script = load("rerun-failed.yml")["jobs"]["rerun"]["steps"][0]["run"]
-        # The list is a JSON array inside a shell string; undo the shell's
-        # '"'"' quoting of the apostrophe before reading the names.
-        match = re.search(r"retryable='(\[.*?\])'\n", rerun_script.replace("'\"'\"'", "'"))
-        self.assertIsNotNone(match)
-        retryable = re.findall(r'"([^"]+)"', match.group(1))
+    def test_network_step_names_exist_in_build_region(self):
+        from rerun_failed import NETWORK_STEPS
+
         steps = {step.get("name") for step in load("build-region.yml")["jobs"]["build"]["steps"]}
-        self.assertTrue(retryable)
-        for name in retryable:
+        self.assertTrue(NETWORK_STEPS)
+        for name in NETWORK_STEPS:
             self.assertIn(name, steps)
+
+    def test_names_it_relies_on_match_build_tiles(self):
+        from rerun_failed import BUILD_WORKFLOW, MERGE_JOB
+
+        build = load(BUILD_WORKFLOW)
+        self.assertIn(MERGE_JOB, build["jobs"])
+        rerun = load("rerun-failed.yml")
+        # PyYAML reads the "on" key as True.
+        triggers = rerun.get("on", rerun.get(True))
+        self.assertEqual(triggers["workflow_run"]["workflows"], [build["name"]])
+
+    def test_changing_the_rerun_does_not_rebuild(self):
+        build = load("build-tiles.yml")
+        paths = build.get("on", build.get(True))["push"]["paths"]
+        self.assertNotIn("rerun_failed.py", paths)
+        self.assertNotIn(".github/workflows/rerun-failed.yml", paths)
 
 
 if __name__ == "__main__":
